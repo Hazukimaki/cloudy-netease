@@ -8,9 +8,15 @@ import type { Params } from "./types.js";
 import { fail, id, offsetOf } from "./utils.js";
 
 const shareHost = "st.music.163.com";
-// The room's song operations, as the server numbers them. 5 is REDHEART,
-// which we do not use; a removal is 7.
-const multiOps: Record<string, number> = { ADD: 1, TOP: 2, LIKE: 3, SWITCH: 4, REMOVE: 7 };
+// LIKE votes in the room; REDHEART reports a personal save of the playing song.
+const multiOps: Record<string, number> = {
+  ADD: 1,
+  TOP: 2,
+  LIKE: 3,
+  SWITCH: 4,
+  REDHEART: 5,
+  REMOVE: 7,
+};
 
 interface WireMultiUser {
   uid?: unknown;
@@ -77,6 +83,11 @@ interface WireMultiPermission {
   specialOperate?: unknown;
 }
 
+interface WireMultiPage {
+  more?: unknown;
+  cursor?: unknown;
+}
+
 interface WireMultiData {
   status?: string;
   success?: unknown;
@@ -101,6 +112,8 @@ interface WireMultiData {
   inviteUids?: unknown[];
   operateSongBizId?: unknown;
   bizId?: unknown;
+  records?: unknown;
+  page?: WireMultiPage;
 }
 
 interface MultiUser {
@@ -407,6 +420,139 @@ async function parseMultiLink(text: string, call: CallContext) {
   }
 }
 
+interface MultiMessage {
+  uid: string;
+  time: number;
+  type: number;
+  text: string;
+}
+
+interface WireMultiRecord {
+  id?: unknown;
+  roomId?: unknown;
+  sendUid?: unknown;
+  sendTime?: unknown;
+  msgType?: unknown;
+  onlyCanSeeUserIds?: unknown;
+  imChatRoomMsgBody?: unknown;
+  emoji?: unknown;
+  resourceInfo?: unknown;
+}
+
+// The chat body arrives as an object or as the JSON text of one.
+function parseMultiBody(value: unknown): Record<string, unknown> {
+  if (value && typeof value === "object" && !Array.isArray(value))
+    return value as Record<string, unknown>;
+  if (typeof value === "string" && value.length <= 65536) {
+    try {
+      const parsed: unknown = JSON.parse(value);
+      if (parsed && typeof parsed === "object" && !Array.isArray(parsed))
+        return parsed as Record<string, unknown>;
+    } catch {
+      // A body that is not JSON carries no text to show.
+    }
+  }
+  return {};
+}
+
+// A body keeps its text in the first place the server happened to fill.
+function multiBodyText(body: Record<string, unknown>): string {
+  for (const value of [body.text, body.msg, body.mainStateText]) {
+    if (typeof value === "string" && value.trim()) return value;
+  }
+  const rich = body.msgRichText;
+  if (rich && typeof rich === "object") {
+    const list = (rich as Record<string, unknown>).contentTextList;
+    if (Array.isArray(list)) {
+      const parts = list
+        .map((item) => {
+          const text = (item as { text?: unknown } | null)?.text;
+          return typeof text === "string" ? text : "";
+        })
+        .filter((text) => text !== "");
+      if (parts.length) return parts.join("");
+    }
+  }
+  return "";
+}
+
+function multiEmojiName(body: Record<string, unknown>): string {
+  const inner = body.msg;
+  const sources = [
+    body,
+    inner && typeof inner === "object" && !Array.isArray(inner)
+      ? (inner as Record<string, unknown>)
+      : {},
+  ];
+  for (const source of sources) {
+    const emoji = source.emoji;
+    if (!emoji || typeof emoji !== "object") continue;
+    const name = (emoji as { emojiName?: unknown }).emojiName;
+    if (typeof name === "string" && name.trim()) return name.trim();
+  }
+  return "";
+}
+
+// A song recommendation names the song and its artists, when it knows them.
+function multiSongText(body: Record<string, unknown>): string {
+  const inner = body.msg;
+  const msg =
+    inner && typeof inner === "object" && !Array.isArray(inner)
+      ? (inner as Record<string, unknown>)
+      : {};
+  const info = body.resourceInfo ?? msg.resourceInfo;
+  if (!info || typeof info !== "object") return "推荐了一首歌";
+  const raw = info as { title?: unknown; artistName?: unknown };
+  const title = typeof raw.title === "string" ? raw.title.trim() : "";
+  if (!title) return "推荐了一首歌";
+  const names = raw.artistName;
+  const artists = (Array.isArray(names) ? names : typeof names === "string" ? [names] : [])
+    .filter((name): name is string => typeof name === "string" && name.trim() !== "")
+    .map((name) => name.trim());
+  const artist = artists.join("/");
+  return artist ? `推荐了歌曲 ${title} - ${artist}` : `推荐了歌曲 ${title}`;
+}
+
+function multiMessageText(body: Record<string, unknown>, type: number): string {
+  const plain = multiBodyText(body) || multiBodyText(parseMultiBody(body.msg));
+  if (plain) return plain;
+  const emoji = multiEmojiName(body);
+  if (emoji) return `[${emoji}]`;
+  if (type === 2) return multiSongText(body);
+  if (type === 1) return "房间互动";
+  if (type === 3) return "房间通知";
+  return "收到一条消息";
+}
+
+function clipMultiText(text: string): string {
+  return [...text.trim().slice(0, 1000)].slice(0, 500).join("");
+}
+
+function multiSenderID(value: unknown): string {
+  if (typeof value === "number") return Number.isSafeInteger(value) ? String(value) : "";
+  if (typeof value === "string" && /^\d+$/.test(value)) return value;
+  return "";
+}
+
+function multiMsgType(value: unknown): number {
+  const number =
+    typeof value === "number"
+      ? value
+      : typeof value === "string" && value.trim()
+        ? Number(value)
+        : Number.NaN;
+  return Number.isSafeInteger(number) ? number : 0;
+}
+
+function compareMultiIds(a: unknown, b: unknown): number {
+  const left = Number(a);
+  const right = Number(b);
+  if (Number.isFinite(left) && Number.isFinite(right)) return left - right;
+  const x = String(a ?? "");
+  const y = String(b ?? "");
+  return x < y ? -1 : x > y ? 1 : 0;
+}
+
 export const multiTogether = {
   status(args?: object) {
     return withCall(args, async (call) =>
@@ -518,14 +664,72 @@ export const multiTogether = {
       };
     });
   },
+  msgHistory(args: { room: string; cursor?: string; viewer: string }) {
+    return withCall(args, async (call) => {
+      const room = roomID(args.room);
+      const viewer = id(args.viewer);
+      const cursor = typeof args.cursor === "string" ? args.cursor : "";
+      const data = await multiCall(call, "multi/match/msg/history", {
+        roomId: room,
+        direction: 0,
+        page: JSON.stringify({ size: 50, cursor }),
+      });
+      const records = data?.records;
+      if (!Array.isArray(records)) throw fail("unavailable", "Invalid NetEase multi room messages");
+      const seen = new Set<string>();
+      const collected: (MultiMessage & { id: unknown })[] = [];
+      for (const entry of records) {
+        if (!entry || typeof entry !== "object") continue;
+        const record = entry as WireMultiRecord;
+        // A message of another room, or one the viewer may not read, is not theirs.
+        const recordRoom = record.roomId == null ? "" : String(record.roomId);
+        if (recordRoom && recordRoom !== room) continue;
+        const only = record.onlyCanSeeUserIds;
+        if (
+          only != null &&
+          (!Array.isArray(only) ||
+            (only.length && !only.some((uid) => multiSenderID(uid) === viewer)))
+        )
+          continue;
+        const uid = multiSenderID(record.sendUid);
+        if (!uid) continue;
+        const time = record.sendTime;
+        if (typeof time !== "number" || !Number.isSafeInteger(time) || time < 0) continue;
+        const key = uid + ":" + time;
+        if (seen.has(key)) continue;
+        seen.add(key);
+        const type = multiMsgType(record.msgType);
+        const body = parseMultiBody(record.imChatRoomMsgBody);
+        body.emoji ??= record.emoji;
+        body.resourceInfo ??= record.resourceInfo;
+        collected.push({
+          uid,
+          time,
+          type,
+          text: clipMultiText(multiMessageText(body, type)),
+          id: record.id,
+        });
+      }
+      collected.sort((a, b) => a.time - b.time || compareMultiIds(a.id, b.id));
+      const page = data?.page;
+      return {
+        messages: collected.map(({ uid, time, type, text }) => ({ uid, time, type, text })),
+        more: page?.more === true,
+        cursor: typeof page?.cursor === "string" ? page.cursor : "",
+      };
+    });
+  },
   operate(args: { room: string; op?: { type?: string; song?: string; bizId?: string } }) {
     return withCall(args, async (call) => {
       const op = args.op ?? {};
       const code = op.type ? multiOps[op.type] : undefined;
       if (!code) throw fail("unavailable", "Invalid multi song operation");
       const remove = op.type === "REMOVE";
-      const bizId = remove && typeof op.bizId === "string" ? op.bizId.trim() : optionalID(op.bizId);
-      if (remove && !bizId) throw fail("unavailable", "Missing multi song request ID");
+      const heart = op.type === "REDHEART";
+      // A song can occur more than once. Identify the exact request.
+      const named = remove || heart;
+      const bizId = named && typeof op.bizId === "string" ? op.bizId.trim() : optionalID(op.bizId);
+      if (named && !bizId) throw fail("unavailable", "Missing multi song request ID");
       const songId = id(op.song);
       const checkToken = await multiCheckToken(call);
       const data = await multiCall(
@@ -541,9 +745,9 @@ export const multiTogether = {
         ["songId"],
       );
       const playback = toMultiPlayback(data?.roomPlaySongInfo ?? data?.roomSongInfo);
-      // Removing a request may return only failedCode, without a new queue.
-      const ok = remove
-        ? !multiRejected(data) && (data?.failedCode === 0 || data?.result === true)
+      // Neither needs a snapshot. Only REMOVE accepts result alone.
+      const ok = named
+        ? !multiRejected(data) && (data?.failedCode === 0 || (remove && data?.result === true))
         : multiSucceeded(
             data,
             Boolean(optionalID(data?.operateSongBizId ?? data?.bizId) || playback),
