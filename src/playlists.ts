@@ -3,10 +3,10 @@
 
 import { eapi, web, weapi } from "./api.js";
 
-import { toPlaylist, toTrack, trackIdentity } from "./models.js";
+import { toPlaylist, trackIdentity } from "./models.js";
 import type { Privilege, ServicePlaylist } from "./service-types.js";
 import { requireAccount, session } from "./session.js";
-import { details } from "./tracks.js";
+import { playlistTracks } from "./tracks.js";
 import type { ByID, ID, Named, Toggle, TrackIDs } from "./types.js";
 import { check, fail, id, offsetOf, refused, signalOf, tr } from "./utils.js";
 
@@ -75,15 +75,9 @@ export async function playlist({ id: pid }: ByID) {
 
   const raw = p.tracks || [],
     ids = (p.trackIds?.length ? p.trackIds : raw).slice(0, 10000).map((t) => String(t.id));
-  const enriched = new Map((await details(ids, true).catch(() => [])).map((t) => [t.id, t]));
+  const tracks = await playlistTracks(ids, raw, generation);
   if (generation !== session.epoch) throw new Error(tr("The account changed. Reload this page."));
-  const original = new Map(raw.map((t) => [String(t.id), t]));
-  const tracks = ids.flatMap((key) => {
-    const t = original.get(key),
-      d = enriched.get(key);
-    return t ? [toTrack(t, d?.extra?.privilege)] : d ? [d] : [];
-  });
-  return { ...toPlaylist(p), tracks };
+  return { ...toPlaylist({ ...p, tracks: undefined }), tracks };
 }
 
 export async function likedIDs(refresh = false): Promise<string[]> {

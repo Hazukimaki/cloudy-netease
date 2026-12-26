@@ -188,3 +188,106 @@ test("logout interrupts long playlist hydration before the next batch", async ()
   await rejected;
   assert.equal(h.calls.filter((c) => c.path === "/api/v3/song/detail").length, 1);
 });
+
+// A slow batch must not hold up the next ones or change playback order.
+test("playlist overlaps bounded detail batches and keeps original metadata and repeats", async () => {
+  const ids = Array.from({ length: 2001 }, (_, i) => i + 1);
+  ids.push(401);
+  let active = 0,
+    peak = 0;
+  const finished: number[] = [];
+  const h = await harness(async ({ path, params }) => {
+    if (path === "/api/v6/playlist/detail")
+      return {
+        playlist: {
+          id: 9,
+          trackIds: ids.map((id) => ({ id })),
+          tracks: [song(401, { name: "Original", fee: 1, privilege: { st: -1, pl: 0 } })],
+        },
+      };
+    if (path === "/api/v3/song/detail") {
+      const batch = songDetails(params);
+      const first = batch.privileges[0].id;
+      peak = Math.max(peak, ++active);
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      if (first === 401) await new Promise<void>((resolve) => setImmediate(resolve));
+      active--;
+      finished.push(first);
+      return batch;
+    }
+  });
+  const { tracks } = await h.plugin.playlist({ id: "9" });
+  assert.ok(peak > 1 && peak <= 3, "peak concurrency: " + peak);
+  assert.ok(finished.indexOf(801) < finished.indexOf(401));
+  assert.deepEqual(
+    tracks.map((t) => t.id),
+    ids.map(String),
+  );
+  assert.equal(tracks[400].name, "Original");
+  assert.equal(tracks[400].unavailable, false);
+  assert.deepEqual(tracks.at(-1), tracks[400]);
+  const requested = h.calls
+    .filter((c) => c.params.c)
+    .flatMap((c) => JSON.parse(String(c.params.c)) as { id: number }[]);
+  assert.deepEqual(
+    requested.map((t) => t.id),
+    [...new Set(ids)],
+  );
+});
+
+// The fast path must not round a catalog ID or rewrite numbers in user text.
+test("playlist preserves large IDs and escaped JSON in both replies", async () => {
+  const h = await harness(({ path }) => {
+    if (path === "/api/v6/playlist/detail")
+      return new Response(
+        '{"code":200,"playlist":{"id":9,"name":"数字 \\"id\\":9007199254740993,","trackIds":[{"id":9007199254740993},{"id":9007199254740995}],"tracks":[{"id":9007199254740993,"fee":1,"ar":[{"id":9007199254740997}]}]}}',
+      );
+    return new Response(
+      '{"code":200,"songs":[{"id":9007199254740993},{"\\u0069d" : 9007199254740995, "al":{"id":9007199254740999},"name":"{\\"id\\":9007199254740995}"}],"privileges":[{"id":9007199254740993,"pl":320000,"st":0}]}',
+    );
+  });
+  const page = await h.plugin.playlist({ id: "9" });
+  assert.equal(page.name, '数字 "id":9007199254740993,');
+  assert.equal(h.calls[1].params.c, '[{"id":9007199254740993},{"id":9007199254740995}]');
+  assert.equal(page.tracks[0].artists[0].id, "9007199254740997");
+  assert.equal(page.tracks[0].unavailable, false);
+  assert.equal(page.tracks[1].id, "9007199254740995");
+  assert.equal(page.tracks[1].album.id, "9007199254740999");
+  assert.equal(page.tracks[1].name, '{"id":9007199254740995}');
+});
+
+// Already scheduled requests may finish after logout, but no worker may
+// schedule another batch with the next account's session.
+test("logout stops all active playlist workers", async () => {
+  let resume!: () => void, ready!: () => void;
+  const blocked = new Promise<void>((resolve) => {
+    resume = resolve;
+  });
+  const started = new Promise<void>((resolve) => {
+    ready = resolve;
+  });
+  let requests = 0;
+  const h = await harness(
+    async ({ path, params }) => {
+      if (path === "/api/logout") return {};
+      if (path === "/api/v6/playlist/detail")
+        return {
+          playlist: { id: 9, trackIds: Array.from({ length: 2400 }, (_, i) => ({ id: i + 1 })) },
+        };
+      if (path === "/api/v3/song/detail") {
+        if (++requests > 1) {
+          if (requests === 4) ready();
+          await blocked;
+        }
+        return songDetails(params);
+      }
+    },
+    { signedIn: true },
+  );
+  const rejected = assert.rejects(h.plugin.playlist({ id: "9" }), /account changed/i);
+  await started;
+  await h.plugin.signOut();
+  resume();
+  await rejected;
+  assert.equal(requests, 4);
+});
