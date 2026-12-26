@@ -28,6 +28,7 @@ test("fixture inventory matches every callable in the built module", async () =>
     "cloudy.multiTogether.join",
     "cloudy.multiTogether.leave",
     "cloudy.multiTogether.link",
+    "cloudy.multiTogether.msgHistory",
     "cloudy.multiTogether.operate",
     "cloudy.multiTogether.parse",
     "cloudy.multiTogether.status",
