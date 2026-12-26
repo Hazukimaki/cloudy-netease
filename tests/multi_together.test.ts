@@ -157,3 +157,68 @@ test("multi invite and operate require explicit server acknowledgement", async (
   });
   assert.equal(res.ok, false);
 });
+
+test("multi remove sends operate 7 and needs the song's biz id", async () => {
+  const calls: { path: string; params: Record<string, unknown> }[] = [];
+  const h = await harness(
+    ({ url, params }) => {
+      if (url.hostname === "ac.dun.163yun.com") return new Response('null([200,"x","token"]);');
+      calls.push({ path: url.pathname, params });
+      return { code: 200, data: { failedCode: 0 } };
+    },
+    { signedIn: true },
+  );
+
+  const res = await h.plugin.cloudy.multiTogether.operate({
+    room: "r-1",
+    op: { type: "REMOVE", song: "300", bizId: "b-300" },
+  });
+  assert.equal(res.ok, true);
+
+  const call = calls.find((c) => c.path.includes("/multi/match/song/operate"));
+  assert.ok(call, "no operate call reached the server");
+  assert.equal(call.params.operate, 7);
+  assert.equal(call.params.roomId, "r-1");
+  assert.equal(call.params.bizId, "b-300");
+  assert.equal(call.params.songId, 300);
+  assert.equal(call.params.checkToken, "token");
+
+  // A removal without the biz id is not asked of the server at all.
+  await assert.rejects(
+    () =>
+      h.plugin.cloudy.multiTogether.operate({
+        room: "r-1",
+        op: { type: "REMOVE", song: "300" },
+      }),
+    (err: { code?: string }) => err.code === "unavailable",
+  );
+  assert.equal(
+    calls.filter((c) => c.path.includes("/multi/match/song/operate")).length,
+    1,
+    "the removal without a biz id reached the server",
+  );
+});
+
+test("multi remove accepts a bare acknowledgement but not a conflicting refusal", async () => {
+  for (const [data, ok] of [
+    [{ failedCode: 0 }, true],
+    [{ result: true }, true],
+    [{ failedCode: 0, result: false }, false],
+    [{ failedCode: 3, result: true }, false],
+    [{}, false],
+  ] as const) {
+    const h = await harness(
+      ({ url }) => {
+        if (url.hostname === "ac.dun.163yun.com") return new Response('null([200,"x","token"]);');
+        return { code: 200, data };
+      },
+      { signedIn: true },
+    );
+    const res = await h.plugin.cloudy.multiTogether.operate({
+      room: "r-1",
+      op: { type: "REMOVE", song: "300", bizId: "b-300" },
+    });
+    assert.equal(res.ok, ok, JSON.stringify(data));
+    assert.equal(res.playback, undefined);
+  }
+});
