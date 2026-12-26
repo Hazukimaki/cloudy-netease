@@ -11,7 +11,12 @@ import { fail, id, offsetOf } from "./utils.js";
 import { encodeFields } from "./weapi.js";
 
 type RoomArgs = { room: string };
-type WireRoom = { roomId?: string; creatorId?: string; roomUsers?: ServiceUser[] };
+type WireRoom = {
+  roomId?: string;
+  creatorId?: string;
+  roomType?: string;
+  roomUsers?: ServiceUser[];
+};
 type Version = { user: string; version: number };
 type List = {
   display: string[] | null;
@@ -123,7 +128,7 @@ async function parseLink(text: string, call: CallContext) {
       if (![301, 302, 303, 307, 308].includes(response.status) || !next) throw invalid();
       url = new URL(next, url);
     }
-    if (/^\/listen-together\/multishare\/?$/.test(url.pathname))
+    if (/^\/listen-together\/multishare(\/index\.html)?\/?$/.test(url.pathname))
       throw fail("multiRoom", "NetEase multiplayer room");
     if (!/^\/listen-together\/share\/?$/.test(url.pathname)) throw invalid();
     return {
@@ -136,6 +141,8 @@ async function parseLink(text: string, call: CallContext) {
   }
 }
 
+const nonTwoPersonRoomTypes = new Set(["MULTI_MATCH_SONG", "MULTI_PEOPLE", "FOLLOW_LISTEN"]);
+
 export const together = {
   status(args?: object) {
     return withCall(args, async (call) => {
@@ -143,9 +150,11 @@ export const together = {
         call,
         "status/get",
       );
+      const info = result?.roomInfo;
+      const isOtherRoom = Boolean(info?.roomType && nonTwoPersonRoomTypes.has(info.roomType));
       return {
-        status: result?.status ?? "",
-        ...(result?.inRoom && result.roomInfo?.roomId ? { room: toRoom(result.roomInfo) } : {}),
+        status: isOtherRoom ? "" : (result?.status ?? ""),
+        ...(result?.inRoom && info?.roomId && !isOtherRoom ? { room: toRoom(info) } : {}),
       };
     });
   },

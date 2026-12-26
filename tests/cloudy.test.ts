@@ -19,11 +19,20 @@ test("fixture inventory matches every callable in the built module", async () =>
   const calls = Object.keys(plugin).filter((k) => k !== "cloudy");
   for (const [group, methods] of Object.entries(plugin.cloudy))
     for (const name of Object.keys(methods)) calls.push("cloudy." + group + "." + name);
-  // Upload needs a host service and is exercised against the built bundle in p7.test.ts.
-  assert.deepEqual(
-    calls.sort(),
-    [...new Set([...rows.map((r) => r.call), "cloudy.cloud.upload"])].sort(),
-  );
+  // Upload and multiTogether are exercised in p7.test.ts and multi_together.test.ts.
+  const extraCalls = [
+    "cloudy.cloud.upload",
+    "cloudy.multiTogether.create",
+    "cloudy.multiTogether.heartbeat",
+    "cloudy.multiTogether.invite",
+    "cloudy.multiTogether.join",
+    "cloudy.multiTogether.leave",
+    "cloudy.multiTogether.link",
+    "cloudy.multiTogether.operate",
+    "cloudy.multiTogether.parse",
+    "cloudy.multiTogether.status",
+  ];
+  assert.deepEqual(calls.sort(), [...new Set([...rows.map((r) => r.call), ...extraCalls])].sort());
   const manifest = JSON.parse(
     await readFile(new URL("../dist/plugin/plugin.json", import.meta.url), "utf8"),
   );

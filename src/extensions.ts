@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 import { messages } from "./messages.js";
+import { multiTogether } from "./multi_together.js";
 import { recognize } from "./recognize.js";
 import { together } from "./together.js";
 import { upload } from "./upload.js";
@@ -422,6 +423,7 @@ const podcasts = {
 export const cloudy = {
   messages,
   together,
+  multiTogether,
   recognize,
   membership,
   discover,
