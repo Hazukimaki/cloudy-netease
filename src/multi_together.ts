@@ -8,9 +8,15 @@ import type { Params } from "./types.js";
 import { fail, id, offsetOf } from "./utils.js";
 
 const shareHost = "st.music.163.com";
-// The room's song operations, as the server numbers them. 5 is REDHEART,
-// which we do not use; a removal is 7.
-const multiOps: Record<string, number> = { ADD: 1, TOP: 2, LIKE: 3, SWITCH: 4, REMOVE: 7 };
+// LIKE votes in the room; REDHEART reports a personal save of the playing song.
+const multiOps: Record<string, number> = {
+  ADD: 1,
+  TOP: 2,
+  LIKE: 3,
+  SWITCH: 4,
+  REDHEART: 5,
+  REMOVE: 7,
+};
 
 interface WireMultiUser {
   uid?: unknown;
@@ -524,8 +530,11 @@ export const multiTogether = {
       const code = op.type ? multiOps[op.type] : undefined;
       if (!code) throw fail("unavailable", "Invalid multi song operation");
       const remove = op.type === "REMOVE";
-      const bizId = remove && typeof op.bizId === "string" ? op.bizId.trim() : optionalID(op.bizId);
-      if (remove && !bizId) throw fail("unavailable", "Missing multi song request ID");
+      const heart = op.type === "REDHEART";
+      // A song can occur more than once. Identify the exact request.
+      const named = remove || heart;
+      const bizId = named && typeof op.bizId === "string" ? op.bizId.trim() : optionalID(op.bizId);
+      if (named && !bizId) throw fail("unavailable", "Missing multi song request ID");
       const songId = id(op.song);
       const checkToken = await multiCheckToken(call);
       const data = await multiCall(
@@ -541,9 +550,9 @@ export const multiTogether = {
         ["songId"],
       );
       const playback = toMultiPlayback(data?.roomPlaySongInfo ?? data?.roomSongInfo);
-      // Removing a request may return only failedCode, without a new queue.
-      const ok = remove
-        ? !multiRejected(data) && (data?.failedCode === 0 || data?.result === true)
+      // Neither needs a snapshot. Only REMOVE accepts result alone.
+      const ok = named
+        ? !multiRejected(data) && (data?.failedCode === 0 || (remove && data?.result === true))
         : multiSucceeded(
             data,
             Boolean(optionalID(data?.operateSongBizId ?? data?.bizId) || playback),
