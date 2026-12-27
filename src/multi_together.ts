@@ -60,6 +60,7 @@ interface WireMultiUserAgg {
 }
 
 interface WireMultiRoomInfo {
+  chatRoomId?: unknown;
   creatorId?: unknown;
   firstUserId?: unknown;
   roomType?: string;
@@ -257,6 +258,7 @@ interface MultiPlayback {
 
 interface MultiRoom {
   id: string;
+  chatId?: string;
   creator: string;
   type: string;
   closed: boolean;
@@ -313,6 +315,13 @@ function toMultiPlayback(
   };
 }
 
+// The IM chatroom has its own numeric address. The listening room ID alone
+// is enough to read history, never enough to send a message.
+function chatAddress(info: WireMultiRoomInfo) {
+  const chatId = optionalID(info.chatRoomId);
+  return chatId ? { chatId } : {};
+}
+
 function toMultiState(data?: WireMultiData): MultiState {
   const snap = data?.multiLtRoomSnapshot ?? data?.multiLtRoomInfo ?? data?.multiRoomInfo;
   if (!snap?.roomId) return { status: data?.status ?? "" };
@@ -351,6 +360,7 @@ function toMultiState(data?: WireMultiData): MultiState {
     onlineSeconds: milliseconds(data?.realOnlineTime),
     room: {
       id: roomID(snap.roomId),
+      ...chatAddress(info),
       creator:
         optionalID(info.creatorId) ||
         optionalID(owner?.uid ?? owner?.userId) ||
@@ -717,8 +727,39 @@ export const multiTogether = {
         onlineSeconds: milliseconds(data?.realOnlineTime),
         nextAddMs: milliseconds(data?.nextAddSongDuration),
         closed: info.roomClosed === true || roomStatus === 2 || roomStatus === 3,
+        ...chatAddress(info),
         ...(data?.roomPlaySongInfo ? { playback: toMultiPlayback(data.roomPlaySongInfo) } : {}),
       };
+    });
+  },
+  msgSend(args: { room: string; chatId: string; text: string; viewer: string }) {
+    return withCall(args, async (call, self) => {
+      if (self !== args.viewer) throw fail("signIn", "NetEase account changed");
+      const room = roomID(args.room);
+      const chatroomId = id(args.chatId);
+      const text = typeof args.text === "string" ? args.text.trim() : "";
+      if (!text || Array.from(text).length > 100)
+        throw fail("sendRejected", "Invalid NetEase chat message");
+
+      const result = await eapi<{ data?: WireMultiData | boolean }>(
+        "/api/middle/im/chatroom/send",
+        {
+          chatroomId,
+          msgType: 0,
+          clientExt: JSON.stringify({
+            bizType: "listenTogether",
+            ltType: "MULTI_MATCH_SONG",
+            roomId: room,
+          }),
+          msgBody: JSON.stringify({ msg: text, msgType: 0 }),
+        },
+        [200, 488],
+        call,
+      );
+      if (result.code === 488) throw fail("roomEnded", "NetEase multi room ended");
+      if (result.data === false || (typeof result.data === "object" && multiRejected(result.data)))
+        throw fail("sendRejected", "NetEase rejected the chat message");
+      return null;
     });
   },
   msgHistory(args: { room: string; cursor?: string; viewer: string }) {

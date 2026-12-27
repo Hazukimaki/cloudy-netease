@@ -275,6 +275,96 @@ interface HistoryRecord {
   imChatRoomMsgBody?: unknown;
 }
 
+test("multi chat uses the IM address, keeping the listening room in the message metadata", async () => {
+  const chatId = "9007199254740993";
+  const text = '  好听！🎶 "encore"  ';
+  const calls: { path: string; params: Record<string, unknown> }[] = [];
+  const h = await harness(
+    ({ url, params }) => {
+      const path = url.pathname;
+      if (path.endsWith("/status/get"))
+        return {
+          code: 200,
+          data: {
+            multiLtRoomSnapshot: { roomId: "r-1", multiRoomInfoDTO: { chatRoomId: chatId } },
+          },
+        };
+      if (path.endsWith("/heartbeat"))
+        return { code: 200, data: { roomInfoDTO: { chatRoomId: 321 } } };
+      calls.push({ path, params });
+      return { code: 200 };
+    },
+    { signedIn: true },
+  );
+  const multi = h.plugin.cloudy.multiTogether;
+  const state = await multi.status();
+  assert.equal(state.room?.chatId, chatId);
+  assert.equal((await multi.heartbeat({ room: "r-1" })).chatId, "321");
+  const args = { room: "r-1", chatId, viewer: "7", text };
+  await multi.msgSend(args);
+  assert.equal(calls.length, 1);
+  const { path, params } = calls[0];
+  assert.equal(path, "/eapi/middle/im/chatroom/send");
+  assert.equal(params.chatroomId, chatId);
+  assert.equal(params.msgType, 0);
+  assert.deepEqual(JSON.parse(String(params.clientExt)), {
+    bizType: "listenTogether",
+    ltType: "MULTI_MATCH_SONG",
+    roomId: "r-1",
+  });
+  assert.deepEqual(JSON.parse(String(params.msgBody)), { msg: text.trim(), msgType: 0 });
+  await multi.msgSend({ ...args, text: "🎶".repeat(100) });
+  assert.equal(calls.length, 2);
+});
+
+test("multi chat never sends a bad draft, an absent address or a different account's message", async () => {
+  let calls = 0;
+  const h = await harness(
+    () => {
+      calls++;
+      return { code: 200 };
+    },
+    { signedIn: true },
+  );
+  const args = { room: "r-1", chatId: "888", viewer: "7", text: "Hi" };
+  for (const edit of [
+    { text: "  \n " },
+    { text: "🎶".repeat(101) },
+    { chatId: "r-1" },
+    { chatId: "0" },
+    { room: "" },
+    { viewer: "9" },
+  ])
+    await assert.rejects(() => h.plugin.cloudy.multiTogether.msgSend({ ...args, ...edit }));
+  assert.equal(calls, 0);
+});
+
+test("multi chat surfaces refusals and never retries a possibly delivered message", async () => {
+  for (const [reply, code] of [
+    [{ code: 250 }, "sendRejected"],
+    [{ code: 301 }, "signIn"],
+    [{ code: 429 }, "rateLimited"],
+    [{ code: 488 }, "roomEnded"],
+    [{ code: 200, data: { success: false } }, "sendRejected"],
+    [{ code: 200, data: false }, "sendRejected"],
+  ] as const) {
+    let calls = 0;
+    const h = await harness(
+      () => {
+        calls++;
+        return reply;
+      },
+      { signedIn: true },
+    );
+    await assert.rejects(
+      () =>
+        h.plugin.cloudy.multiTogether.msgSend({ room: "r", chatId: "88", viewer: "7", text: "Hi" }),
+      (err: { code?: string }) => err.code === code,
+    );
+    assert.equal(calls, 1);
+  }
+});
+
 function historyRecord(
   over: Partial<HistoryRecord> & Pick<HistoryRecord, "sendUid" | "sendTime">,
 ): HistoryRecord {

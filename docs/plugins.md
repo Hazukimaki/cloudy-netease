@@ -371,6 +371,7 @@ mean:
 |                 | `invite`                      | `room`, `users`                                                                                                                  | `null`                                                                     |
 |                 | `heartbeat`                   | `room`                                                                                                                           | `MultiRoomBeat`                                                            |
 |                 | `msgHistory` (optional)       | `room`, `cursor` (empty for latest), `viewer` (signed-in user ID)                                                                | `MultiChatPage`                                                            |
+|                 | `msgSend` (optional)          | `room`, `chatId`, `text`, `viewer`                                                                                               | `null`                                                                     |
 |                 | `operate`                     | `room`, `op` (`MultiSongOp`: `ADD`, `TOP`, `LIKE`, `SWITCH`, `REDHEART`, `REMOVE`)                                               | `MultiSongOpResult`                                                        |
 |                 | `leave`                       | `room`                                                                                                                           | `null`                                                                     |
 
@@ -397,8 +398,14 @@ records from this room visible to `viewer`. Each message has `uid` (string),
 `time` (Unix milliseconds), `type` (0 text, 1 interaction, 2 recommendation,
 3 notice) and `text` (plain text), with optional `name` and `imageUrl` when the
 record carries sender metadata. Return oldest first, unique by `(uid, time)`.
-When `more` is true, `cursor` requests the next older page. This is read-only;
-only the room supplies activity, including hearts.
+When `more` is true, `cursor` requests the next older page.
+
+Sources that implement `multiTogether.msgSend` can expose the chat address as
+`MultiRoom.chatId` (a string) and update it in `MultiRoomBeat.chatId`. Omit it
+for read-only rooms. Send the trimmed plain text (1–100 Unicode code points)
+once to the given chat in the given room. Reject a mismatch between `viewer`
+and the signed-in account. Return `null` on acceptance and throw on refusal.
+Only `msgHistory` supplies the messages and activities shown to listeners.
 
 Set `system: true` on a `User` representing a service account, especially
 in `messages.conversations`. Cloudy skips these users when suggesting
