@@ -1,6 +1,13 @@
-# Cloudy 网易云音乐插件
+# Cloudy 网易云音乐插件（Fork）
 
-本仓库从 [AkinoKaede 的 MyGo Music 插件](https://github.com/AkinoKaede/mygo-music-netease-cloud-music) v0.1.15 派生，保留标准入口，增加 Cloudy v1 扩展。插件 ID 为 `netease`。安装时使用 `dist/plugin/` 或本地打包得到的 ZIP。发布工作流用 Cloudy 的发布密钥给 ZIP 签名，生成 `cloudy.sig`；清单的 `claims` 只有经这个签名验证后才具备旧会话迁移资格，本地打包的 ZIP 没有签名。
+本仓库基于上游 [nya-owo/cloudy-netease](https://github.com/nya-owo/cloudy-netease) 派生（上游派生自 [AkinoKaede 的 MyGo Music 插件](https://github.com/AkinoKaede/mygo-music-netease-cloud-music) v0.1.15），配套 [alkali210/cloudy](https://github.com/alkali210/cloudy) 使用。插件保留标准入口与 Cloudy v1 扩展，插件 ID 为 `netease`。安装时使用 `dist/plugin/` 或本地打包得到的 ZIP。发布工作流使用 Fork 的发布密钥给 ZIP 签名，生成 `cloudy.sig`；清单的 `claims` 只有经对应公钥验签后才具备旧会话迁移资格，本地打包的 ZIP 没有签名。
+
+## Fork 更改
+
+相对上游 [nya-owo/cloudy-netease](https://github.com/nya-owo/cloudy-netease)，本仓库新增与改进了以下内容：
+
+- **多人一起听扩展（`cloudy.multiTogether`）**：支持房间状态查询、创建、邀请链接解析与生成、加入、邀请好友、心跳、退房，支持 `ADD`、`TOP`、`LIKE`、`SWITCH`、`REDHEART`、`REMOVE` 歌曲操作，以及房间动态与聊天历史读取（`msgHistory`）。
+- **大歌单加载优化**：限制歌单曲目批量拉取并发并减少重复 JSON 与曲目对象转换。
 
 默认使用网易云音乐 App 扫码登录。MyGo 的网页登录设置仍可用。宿主提供 `host.secrets` 时，Cookie 存入系统密钥环，否则存入宿主的明文插件存储。网络权限覆盖 `music.163.com`、`interfacepc.music.163.com`、`interface.music.163.com`、播放记录上报用的 `clientlog3.music.163.com`、听歌识曲用的 `ac.dun.163yun.com`，以及云盘上传用的 `wanproxy.127.net` 和 `nosup-hz1.127.net`（上传由宿主的上传服务执行，插件拿不到文件本身）。流地址的请求头不含会话。音质从标准到超清母带共六档，实际可用性取决于版权和账号权限。
 
