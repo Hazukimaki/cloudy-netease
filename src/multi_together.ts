@@ -422,6 +422,8 @@ async function parseMultiLink(text: string, call: CallContext) {
 
 interface MultiMessage {
   uid: string;
+  name?: string;
+  imageUrl?: string;
   time: number;
   type: number;
   text: string;
@@ -433,6 +435,9 @@ interface WireMultiRecord {
   sendUid?: unknown;
   sendTime?: unknown;
   msgType?: unknown;
+  interactType?: unknown;
+  nickname?: unknown;
+  avatarUrl?: unknown;
   onlyCanSeeUserIds?: unknown;
   imChatRoomMsgBody?: unknown;
   emoji?: unknown;
@@ -455,9 +460,21 @@ function parseMultiBody(value: unknown): Record<string, unknown> {
   return {};
 }
 
+function multiMainStateApplies(body: Record<string, unknown>, viewer: string): boolean {
+  const target = body.mainStateUids;
+  if (target == null) return true;
+  return Array.isArray(target) && target.some((uid) => multiSenderID(uid) === viewer);
+}
+
 // A body keeps its text in the first place the server happened to fill.
-function multiBodyText(body: Record<string, unknown>): string {
-  for (const value of [body.text, body.msg, body.mainStateText]) {
+// mainStateText is targeted at mainStateUids (e.g. "赞了你推荐的…") when scoped.
+function multiBodyText(body: Record<string, unknown>, viewer: string): string {
+  const candidates = [
+    body.text,
+    body.msg,
+    ...(multiMainStateApplies(body, viewer) ? [body.mainStateText] : []),
+  ];
+  for (const value of candidates) {
     if (typeof value === "string" && value.trim()) return value;
   }
   const rich = body.msgRichText;
@@ -493,33 +510,73 @@ function multiEmojiName(body: Record<string, unknown>): string {
   return "";
 }
 
-// A song recommendation names the song and its artists, when it knows them.
-function multiSongText(body: Record<string, unknown>): string {
+function multiSongLabel(body: Record<string, unknown>): string {
   const inner = body.msg;
   const msg =
     inner && typeof inner === "object" && !Array.isArray(inner)
       ? (inner as Record<string, unknown>)
       : {};
   const info = body.resourceInfo ?? msg.resourceInfo;
-  if (!info || typeof info !== "object") return "推荐了一首歌";
+  if (!info || typeof info !== "object") return "";
   const raw = info as { title?: unknown; artistName?: unknown };
   const title = typeof raw.title === "string" ? raw.title.trim() : "";
-  if (!title) return "推荐了一首歌";
+  if (!title) return "";
   const names = raw.artistName;
   const artists = (Array.isArray(names) ? names : typeof names === "string" ? [names] : [])
     .filter((name): name is string => typeof name === "string" && name.trim() !== "")
     .map((name) => name.trim());
   const artist = artists.join("/");
-  return artist ? `推荐了歌曲 ${title} - ${artist}` : `推荐了歌曲 ${title}`;
+  return artist ? `${title} - ${artist}` : title;
 }
 
-function multiMessageText(body: Record<string, unknown>, type: number): string {
-  const plain = multiBodyText(body) || multiBodyText(parseMultiBody(body.msg));
+// A song recommendation names the song and its artists, when it knows them.
+function multiSongText(body: Record<string, unknown>): string {
+  const song = multiSongLabel(body);
+  return song ? `推荐了歌曲 ${song}` : "推荐了一首歌";
+}
+
+function multiInteractType(value: unknown): number {
+  const number =
+    typeof value === "number"
+      ? value
+      : typeof value === "string" && value.trim()
+        ? Number(value)
+        : Number.NaN;
+  return Number.isSafeInteger(number) ? number : -1;
+}
+
+function multiInteractText(body: Record<string, unknown>, interactType: number): string {
+  const song = multiSongLabel(body);
+  switch (interactType) {
+    case 0:
+      return song ? `带着歌曲 ${song} 加入了房间` : "加入了房间";
+    case 1:
+      return song ? `推荐了歌曲 ${song}` : "推荐了一首歌";
+    case 2:
+      return song ? `顶了歌曲 ${song}` : "顶了一首歌";
+    case 3:
+      return song ? `赞了歌曲 ${song}` : "赞了这首歌";
+    case 4:
+      return song ? `切换了歌曲 ${song}` : "切换了歌曲";
+    case 5:
+      return song ? `红心了歌曲 ${song}` : "红心了这首歌";
+    default:
+      return "房间互动";
+  }
+}
+
+function multiMessageText(
+  body: Record<string, unknown>,
+  type: number,
+  interactType: number,
+  viewer: string,
+): string {
+  const plain = multiBodyText(body, viewer) || multiBodyText(parseMultiBody(body.msg), viewer);
   if (plain) return plain;
   const emoji = multiEmojiName(body);
   if (emoji) return `[${emoji}]`;
   if (type === 2) return multiSongText(body);
-  if (type === 1) return "房间互动";
+  if (type === 1) return multiInteractText(body, interactType);
   if (type === 3) return "房间通知";
   return "收到一条消息";
 }
@@ -691,29 +748,45 @@ export const multiTogether = {
             (only.length && !only.some((uid) => multiSenderID(uid) === viewer)))
         )
           continue;
-        const uid = multiSenderID(record.sendUid);
+        const type = multiMsgType(record.msgType);
+        const uid = record.sendUid == null && type === 3 ? "0" : multiSenderID(record.sendUid);
         if (!uid) continue;
         const time = record.sendTime;
         if (typeof time !== "number" || !Number.isSafeInteger(time) || time < 0) continue;
         const key = uid + ":" + time;
         if (seen.has(key)) continue;
         seen.add(key);
-        const type = multiMsgType(record.msgType);
-        const body = parseMultiBody(record.imChatRoomMsgBody);
+        const body = { ...parseMultiBody(record.imChatRoomMsgBody) };
         body.emoji ??= record.emoji;
         body.resourceInfo ??= record.resourceInfo;
+        const name = typeof record.nickname === "string" ? record.nickname.trim() : "";
+        const imageUrl =
+          typeof record.avatarUrl === "string"
+            ? record.avatarUrl.trim().replace(/^http:\/\//, "https://")
+            : "";
         collected.push({
           uid,
+          ...(name ? { name } : {}),
+          ...(imageUrl ? { imageUrl } : {}),
           time,
           type,
-          text: clipMultiText(multiMessageText(body, type)),
+          text: clipMultiText(
+            multiMessageText(body, type, multiInteractType(record.interactType), viewer),
+          ),
           id: record.id,
         });
       }
       collected.sort((a, b) => a.time - b.time || compareMultiIds(a.id, b.id));
       const page = data?.page;
       return {
-        messages: collected.map(({ uid, time, type, text }) => ({ uid, time, type, text })),
+        messages: collected.map(({ uid, name, imageUrl, time, type, text }) => ({
+          uid,
+          ...(name ? { name } : {}),
+          ...(imageUrl ? { imageUrl } : {}),
+          time,
+          type,
+          text,
+        })),
         more: page?.more === true,
         cursor: typeof page?.cursor === "string" ? page.cursor : "",
       };

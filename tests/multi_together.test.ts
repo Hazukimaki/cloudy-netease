@@ -648,3 +648,71 @@ test("multi red heart needs a plain zero code, not a queue", async () => {
     assert.equal(res.playback, undefined);
   }
 });
+
+test("multi message history formats interactType, scopes mainStateText, keeps sender info, and accepts notices without sendUid", async () => {
+  const { history } = await historyHarness({
+    records: [
+      {
+        sendUid: 11,
+        sendTime: 1000,
+        msgType: 1,
+        interactType: 5,
+        nickname: "小云",
+        avatarUrl: "http://p1.music.126.net/avatar.jpg",
+        resourceInfo: { title: "晴天", artistName: ["周杰伦"] },
+        imChatRoomMsgBody: { mainStateText: "红心了你推荐的歌曲", mainStateUids: [99] },
+      },
+      {
+        sendUid: 12,
+        sendTime: 2000,
+        msgType: 1,
+        interactType: 3,
+        resourceInfo: { title: "夜航" },
+        imChatRoomMsgBody: { mainStateText: "赞了你推荐的歌曲", mainStateUids: [42] },
+      },
+      {
+        sendUid: 13,
+        sendTime: 3000,
+        msgType: 1,
+        interactType: 2,
+        resourceInfo: { title: "七里香", artistName: ["周杰伦"] },
+      },
+      {
+        sendTime: 4000,
+        msgType: 3,
+        imChatRoomMsgBody: { text: "房间公告" },
+      },
+    ],
+    page: { more: false },
+  });
+
+  const page = await history({ room: "r-1", viewer: "42" });
+  assert.deepEqual(page.messages, [
+    {
+      uid: "11",
+      name: "小云",
+      imageUrl: "https://p1.music.126.net/avatar.jpg",
+      time: 1000,
+      type: 1,
+      text: "红心了歌曲 晴天 - 周杰伦",
+    },
+    {
+      uid: "12",
+      time: 2000,
+      type: 1,
+      text: "赞了你推荐的歌曲",
+    },
+    {
+      uid: "13",
+      time: 3000,
+      type: 1,
+      text: "顶了歌曲 七里香 - 周杰伦",
+    },
+    {
+      uid: "0",
+      time: 4000,
+      type: 3,
+      text: "房间公告",
+    },
+  ]);
+});

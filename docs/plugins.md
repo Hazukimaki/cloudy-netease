@@ -395,7 +395,8 @@ follow-listen room.
 `multiTogether.msgHistory` returns `{ messages, more, cursor }`. Only return
 records from this room visible to `viewer`. Each message has `uid` (string),
 `time` (Unix milliseconds), `type` (0 text, 1 interaction, 2 recommendation,
-3 notice) and `text` (plain text). Return oldest first, unique by `(uid, time)`.
+3 notice) and `text` (plain text), with optional `name` and `imageUrl` when the
+record carries sender metadata. Return oldest first, unique by `(uid, time)`.
 When `more` is true, `cursor` requests the next older page. This is read-only;
 only the room supplies activity, including hearts.
 
