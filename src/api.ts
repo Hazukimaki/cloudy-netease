@@ -76,6 +76,7 @@ export async function web<T = object>(
     options.generation ?? session.epoch,
     options.timeout,
     options.call,
+    path === "/api/v6/playlist/detail" ? parseSongData : undefined,
   );
   return check(result, path);
 }
@@ -170,6 +171,7 @@ export async function eapi<T = object>(
     session.epoch,
     undefined,
     call,
+    path === "/api/v3/song/detail" ? parseSongData : undefined,
   );
   if (rawStatus) return result;
   if (call) {
@@ -177,6 +179,15 @@ export async function eapi<T = object>(
     return result;
   }
   return check(result, path, allowed);
+}
+
+// These two replies carry IDs in object fields. The models convert safe IDs
+// to strings themselves. Quote only long integers before JSON.parse can round
+// them. Match a whole field name to leave numbers inside strings alone.
+function parseSongData(text: string): unknown {
+  return JSON.parse(
+    text.replace(/("(?:\w|\\u[\da-fA-F]{4})+"\s*:\s*)(-?\d{16,})(\s*[,}])/g, '$1"$2"$3'),
+  );
 }
 
 // Tokenize strings as a unit so digits inside escaped lyrics or embedded JSON are untouched.
