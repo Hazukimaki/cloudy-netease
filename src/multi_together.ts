@@ -208,6 +208,14 @@ function toMultiUser(u?: WireMultiUser | null): MultiUser | null {
   };
 }
 
+// A request identifies one entry in the queue, even if the same track
+// appears twice. The service can also supply a string such as "b-300".
+function songBizID(value: unknown) {
+  if (typeof value !== "string") return optionalID(value);
+  const key = value.trim();
+  return key === "0" ? "" : key;
+}
+
 function toMultiSong(
   s?: WireMultiSong | null,
   knownUsers?: Map<string, MultiUser>,
@@ -224,7 +232,7 @@ function toMultiSong(
   const rcmdName = rcmdUid ? knownUsers?.get(rcmdUid)?.name || "" : "";
   return {
     song,
-    bizId: optionalID(s.songBizId ?? s.bizId),
+    bizId: songBizID(s.songBizId ?? s.bizId),
     ...(rcmdUid ? { rcmdUid } : {}),
     ...(rcmdName ? { rcmdName } : {}),
     ...(system ? { system: true } : {}),
@@ -293,12 +301,12 @@ function toMultiPlayback(
     .map((item) => toMultiSong(item, knownUsers))
     .filter((item): item is MultiSong => item !== undefined);
   if (agg && typeof agg === "object") {
-    fillMultiRcmd(play, toMultiUser(agg.playingSongRcmd), optionalID(agg.currentSongBizId));
+    fillMultiRcmd(play, toMultiUser(agg.playingSongRcmd), songBizID(agg.currentSongBizId));
     if (next.length > 0) {
       fillMultiRcmd(
         next[0],
         toMultiUser(agg.nextSongRcmd),
-        optionalID(agg.nextSongBizId ?? agg.nextSongBizid),
+        songBizID(agg.nextSongBizId ?? agg.nextSongBizid),
       );
     }
   }
@@ -842,7 +850,7 @@ export const multiTogether = {
       const heart = op.type === "REDHEART";
       // A song can occur more than once. Identify the exact request.
       const named = remove || heart;
-      const bizId = named && typeof op.bizId === "string" ? op.bizId.trim() : optionalID(op.bizId);
+      const bizId = songBizID(op.bizId);
       if (named && !bizId) throw fail("unavailable", "Missing multi song request ID");
       const songId = id(op.song);
       const checkToken = await multiCheckToken(call);
@@ -859,17 +867,15 @@ export const multiTogether = {
         ["songId"],
       );
       const playback = toMultiPlayback(data?.roomPlaySongInfo ?? data?.roomSongInfo);
+      const confirmed = songBizID(data?.operateSongBizId ?? data?.bizId);
       // Neither needs a snapshot. Only REMOVE accepts result alone.
       const ok = named
         ? !multiRejected(data) && (data?.failedCode === 0 || (remove && data?.result === true))
-        : multiSucceeded(
-            data,
-            Boolean(optionalID(data?.operateSongBizId ?? data?.bizId) || playback),
-          );
+        : multiSucceeded(data, Boolean(confirmed || playback));
       return {
         ok,
         message: data?.failedMsg || data?.failedMessage || data?.message || "",
-        bizId: optionalID(data?.operateSongBizId ?? data?.bizId),
+        bizId: confirmed,
         nextAddMs: milliseconds(data?.nextAddSongDuration),
         ...(playback ? { playback } : {}),
       };

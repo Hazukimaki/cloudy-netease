@@ -158,6 +158,49 @@ test("multi invite and operate require explicit server acknowledgement", async (
   assert.equal(res.ok, false);
 });
 
+test("room votes keep separate requests of the same song distinct", async () => {
+  const votes: unknown[] = [];
+  const h = await harness(
+    ({ url, params }) => {
+      if (url.hostname === "ac.dun.163yun.com") return new Response('null([200,"x","token"]);');
+      if (url.pathname.endsWith("/status/get"))
+        return {
+          code: 200,
+          data: {
+            multiLtRoomSnapshot: {
+              roomId: "r-1",
+              multiLtRoomUserAgg: {
+                currentSongBizId: "b-previous",
+                playingSongRcmd: { uid: 42, nickname: "上一位点歌人" },
+              },
+              roomPlaySongInfo: {
+                playSong: { songId: 300, songBizId: "b-first" },
+                nextSongs: [{ songId: 300, bizId: "b-second" }],
+              },
+            },
+          },
+        };
+      assert.ok(url.pathname.endsWith("/multi/match/song/operate"));
+      assert.equal(params.operate, 3);
+      assert.equal(params.songId, 300);
+      votes.push(params.bizId);
+      return { code: 200, data: { operateSongBizId: params.bizId } };
+    },
+    { signedIn: true },
+  );
+
+  const multi = h.plugin.cloudy.multiTogether;
+  const { playback } = await multi.status();
+  assert.deepEqual(playback?.play, { song: "300", bizId: "b-first" });
+  assert.deepEqual(playback?.next, [{ song: "300", bizId: "b-second" }]);
+  for (const entry of [playback.play, playback.next[0]]) {
+    const reply = await multi.operate({ room: "r-1", op: { type: "LIKE", ...entry } });
+    assert.equal(reply.ok, true);
+    assert.equal(reply.bizId, entry.bizId);
+  }
+  assert.deepEqual(votes, ["b-first", "b-second"]);
+});
+
 test("multi remove sends operate 7 and needs the song's biz id", async () => {
   const calls: { path: string; params: Record<string, unknown> }[] = [];
   const h = await harness(
