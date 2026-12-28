@@ -106,6 +106,22 @@ interface WireMultiWaitItem {
   playing?: unknown;
 }
 
+interface WireMultiFriendItem {
+  userInfo?: WireMultiUser;
+  customNickname?: unknown;
+  snsNickname?: unknown;
+  uid?: unknown;
+  userId?: unknown;
+  nickname?: string;
+  avatar?: string;
+  avatarUrl?: string;
+}
+
+interface WireMultiMemberItem extends WireMultiUser {
+  userInfo?: WireMultiUser;
+  leave?: unknown;
+}
+
 interface WireMultiData {
   status?: string;
   success?: unknown;
@@ -132,6 +148,12 @@ interface WireMultiData {
   bizId?: unknown;
   records?: unknown;
   songLists?: unknown;
+  mutualFollowLists?: unknown;
+  multiLtRoomUserDTOList?: unknown;
+  onlineUserInfos?: unknown;
+  userList?: unknown;
+  users?: unknown;
+  list?: unknown;
   page?: WireMultiPage;
 }
 
@@ -812,6 +834,80 @@ export const multiTogether = {
         cursor = nextCursor;
       }
       return songs;
+    });
+  },
+  friends(args?: { room?: string }) {
+    return withCall(args, async (call, self) => {
+      const room = args?.room ? roomID(args.room) : "";
+      const data = await multiCall(call, "mutual/follows/get/v2", room ? { roomId: room } : {});
+      const rawList = data?.mutualFollowLists;
+      if (!Array.isArray(rawList)) return [];
+      const seen = new Set<string>();
+      const users: MultiUser[] = [];
+      for (const entry of rawList) {
+        if (!entry || typeof entry !== "object") continue;
+        const item = entry as WireMultiFriendItem;
+        const info = item.userInfo && typeof item.userInfo === "object" ? item.userInfo : item;
+        const user = toMultiUser(info);
+        if (!user || user.id === self || Number(user.id) < 10000 || seen.has(user.id)) continue;
+        const custom =
+          typeof item.customNickname === "string" && item.customNickname.trim()
+            ? item.customNickname.trim()
+            : typeof item.snsNickname === "string" && item.snsNickname.trim()
+              ? item.snsNickname.trim()
+              : "";
+        if (custom) user.name = custom;
+        if (!user.name) continue;
+        seen.add(user.id);
+        users.push(user);
+      }
+      return users;
+    });
+  },
+  members(args: { room: string }) {
+    return withCall(args, async (call) => {
+      const room = roomID(args.room);
+      const seenCursors = new Set<string>([""]);
+      const seen = new Set<string>();
+      const users: MultiUser[] = [];
+      let cursor = "";
+      for (let pageIndex = 0; pageIndex < 10; pageIndex++) {
+        const data = await multiCall(call, "multi/match/room/user/list", {
+          roomId: room,
+          page: JSON.stringify({ size: 100, cursor }),
+        });
+        const rawList =
+          data?.multiLtRoomUserDTOList ??
+          data?.onlineUserInfos ??
+          data?.userList ??
+          data?.users ??
+          data?.list;
+        if (!Array.isArray(rawList)) {
+          if (pageIndex === 0) throw fail("unavailable", "Invalid NetEase multi room members");
+          break;
+        }
+        for (const entry of rawList) {
+          if (!entry || typeof entry !== "object") continue;
+          const item = entry as WireMultiMemberItem;
+          if (item.leave === true) continue;
+          const info = item.userInfo && typeof item.userInfo === "object" ? item.userInfo : item;
+          const user = toMultiUser({
+            ...item,
+            ...info,
+            nickname: info.nickname || item.nickname,
+            avatarUrl: info.avatarUrl || info.avatar || item.avatarUrl || item.avatar,
+          });
+          if (!user || seen.has(user.id)) continue;
+          seen.add(user.id);
+          users.push(user);
+        }
+        const page = data?.page;
+        const nextCursor = typeof page?.cursor === "string" ? page.cursor : "";
+        if (page?.more !== true || !nextCursor || seenCursors.has(nextCursor)) break;
+        seenCursors.add(nextCursor);
+        cursor = nextCursor;
+      }
+      return users;
     });
   },
   msgSend(args: { room: string; chatId: string; text: string; viewer: string }) {
