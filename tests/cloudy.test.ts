@@ -33,6 +33,7 @@ test("fixture inventory matches every callable in the built module", async () =>
     "cloudy.multiTogether.operate",
     "cloudy.multiTogether.parse",
     "cloudy.multiTogether.status",
+    "cloudy.multiTogether.waitList",
   ];
   assert.deepEqual(calls.sort(), [...new Set([...rows.map((r) => r.call), ...extraCalls])].sort());
   const manifest = JSON.parse(

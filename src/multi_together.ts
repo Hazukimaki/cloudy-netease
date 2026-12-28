@@ -89,6 +89,23 @@ interface WireMultiPage {
   cursor?: unknown;
 }
 
+interface WireMultiWaitSongInfo {
+  resourceId?: unknown;
+  songId?: unknown;
+  bizId?: unknown;
+  songBizId?: unknown;
+}
+
+interface WireMultiWaitItem {
+  songInfo?: WireMultiWaitSongInfo;
+  rcmdUid?: unknown;
+  nickname?: unknown;
+  rcmdType?: unknown;
+  alg?: unknown;
+  selfRcmd?: unknown;
+  playing?: unknown;
+}
+
 interface WireMultiData {
   status?: string;
   success?: unknown;
@@ -114,6 +131,7 @@ interface WireMultiData {
   operateSongBizId?: unknown;
   bizId?: unknown;
   records?: unknown;
+  songLists?: unknown;
   page?: WireMultiPage;
 }
 
@@ -738,6 +756,62 @@ export const multiTogether = {
         ...chatAddress(info),
         ...(data?.roomPlaySongInfo ? { playback: toMultiPlayback(data.roomPlaySongInfo) } : {}),
       };
+    });
+  },
+  waitList(args: { room: string }) {
+    return withCall(args, async (call, self) => {
+      const room = roomID(args.room);
+      const seenCursors = new Set<string>([""]);
+      const seenBiz = new Set<string>();
+      const songs: MultiSong[] = [];
+      let cursor = "";
+      for (let pageIndex = 0; pageIndex < 20; pageIndex++) {
+        const data = await multiCall(call, "multi/match/wait/song/list", {
+          roomId: room,
+          page: JSON.stringify({ size: 50, cursor }),
+        });
+        const list = data?.songLists;
+        if (!Array.isArray(list)) {
+          if (pageIndex === 0) throw fail("unavailable", "Invalid NetEase multi wait list");
+          break;
+        }
+        for (const raw of list) {
+          if (!raw || typeof raw !== "object") continue;
+          const item = raw as WireMultiWaitItem;
+          if (item.playing === true) continue;
+          const info = item.songInfo;
+          const song = optionalID(info?.resourceId ?? info?.songId);
+          if (!song) continue;
+          const bizId = songBizID(info?.bizId ?? info?.songBizId);
+          if (bizId) {
+            if (seenBiz.has(bizId)) continue;
+            seenBiz.add(bizId);
+          }
+          const rcmdType = Number.isSafeInteger(item.rcmdType) ? Number(item.rcmdType) : 0;
+          const rcmdUid = optionalID(item.rcmdUid) || (item.selfRcmd === true ? self : "");
+          const rcmdName = typeof item.nickname === "string" ? item.nickname.trim() : "";
+          const system =
+            rcmdType === 3 ||
+            (typeof item.alg === "string" &&
+              item.alg.length > 0 &&
+              rcmdType !== 1 &&
+              rcmdType !== 2) ||
+            (!rcmdUid && !rcmdName && item.selfRcmd !== true);
+          songs.push({
+            song,
+            bizId,
+            ...(!system && rcmdUid ? { rcmdUid } : {}),
+            ...(!system && rcmdName ? { rcmdName } : {}),
+            ...(system ? { system: true } : {}),
+          });
+        }
+        const page = data?.page;
+        const nextCursor = typeof page?.cursor === "string" ? page.cursor : "";
+        if (page?.more !== true || !nextCursor || seenCursors.has(nextCursor)) break;
+        seenCursors.add(nextCursor);
+        cursor = nextCursor;
+      }
+      return songs;
     });
   },
   msgSend(args: { room: string; chatId: string; text: string; viewer: string }) {
