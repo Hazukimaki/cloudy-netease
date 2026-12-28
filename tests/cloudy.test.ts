@@ -23,11 +23,13 @@ test("fixture inventory matches every callable in the built module", async () =>
   const extraCalls = [
     "cloudy.cloud.upload",
     "cloudy.multiTogether.create",
+    "cloudy.multiTogether.friends",
     "cloudy.multiTogether.heartbeat",
     "cloudy.multiTogether.invite",
     "cloudy.multiTogether.join",
     "cloudy.multiTogether.leave",
     "cloudy.multiTogether.link",
+    "cloudy.multiTogether.members",
     "cloudy.multiTogether.msgHistory",
     "cloudy.multiTogether.msgSend",
     "cloudy.multiTogether.operate",

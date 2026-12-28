@@ -932,3 +932,81 @@ test("multi waitList rejects invalid responses and invalid rooms", async () => {
     (err: { code?: string }) => err.code === "unavailable",
   );
 });
+
+test("multi friends loads mutual follows, filters self/system and preserves custom nicknames", async () => {
+  const calls: { path: string; params: Record<string, unknown> }[] = [];
+  const h = await harness(
+    ({ url, params }) => {
+      calls.push({ path: url.pathname, params });
+      return {
+        code: 200,
+        data: {
+          mutualFollowLists: [
+            { userInfo: { userId: 7, nickname: "我自己", avatarUrl: "http://img/me.jpg" } },
+            { userInfo: { userId: 9003, nickname: "系统通知", avatarUrl: "http://img/sys.jpg" } },
+            {
+              customNickname: "阿梨备注",
+              userInfo: { userId: 10001, nickname: "阿梨", avatarUrl: "http://img/1.jpg" },
+            },
+            {
+              userInfo: { userId: 10002, nickname: "小云", avatarUrl: "https://img/2.jpg" },
+            },
+            {
+              userInfo: { userId: 10002, nickname: "重复", avatarUrl: "https://img/2.jpg" },
+            },
+          ],
+        },
+      };
+    },
+    { signedIn: true },
+  );
+
+  const users = await h.plugin.cloudy.multiTogether.friends();
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].path, "/eapi/listen/together/mutual/follows/get/v2");
+  assert.deepEqual(users, [
+    { id: "10001", name: "阿梨备注", imageUrl: "https://img/1.jpg" },
+    { id: "10002", name: "小云", imageUrl: "https://img/2.jpg" },
+  ]);
+});
+
+test("multi members paginates room user list and excludes departed members", async () => {
+  const calls: { path: string; page: { size: number; cursor: string } }[] = [];
+  const h = await harness(
+    ({ url, params }) => {
+      const page = JSON.parse(String(params.page)) as { size: number; cursor: string };
+      calls.push({ path: url.pathname, page });
+      if (page.cursor === "") {
+        return {
+          code: 200,
+          data: {
+            multiLtRoomUserDTOList: [
+              { userId: 10001, nickname: "房主", avatarUrl: "http://img/1.jpg", leave: false },
+              { userId: 10002, nickname: "已离开", avatarUrl: "http://img/2.jpg", leave: true },
+            ],
+            page: { more: true, cursor: "p2" },
+          },
+        };
+      }
+      return {
+        code: 200,
+        data: {
+          multiLtRoomUserDTOList: [
+            { userId: 10001, nickname: "房主", avatarUrl: "http://img/1.jpg" },
+            { userInfo: { userId: 10003, nickname: "听众B", avatarUrl: "https://img/3.jpg" } },
+          ],
+          page: { more: false, cursor: "" },
+        },
+      };
+    },
+    { signedIn: true },
+  );
+
+  const users = await h.plugin.cloudy.multiTogether.members({ room: "r-1" });
+  assert.equal(calls.length, 2);
+  assert.equal(calls[0].path, "/eapi/listen/together/multi/match/room/user/list");
+  assert.deepEqual(users, [
+    { id: "10001", name: "房主", imageUrl: "https://img/1.jpg" },
+    { id: "10003", name: "听众B", imageUrl: "https://img/3.jpg" },
+  ]);
+});
