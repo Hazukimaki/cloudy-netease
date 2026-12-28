@@ -849,3 +849,86 @@ test("multi message history formats interactType, scopes mainStateText, keeps se
     },
   ]);
 });
+
+test("multi waitList paginates all upcoming requests, skipping playing and deduplicating bizId", async () => {
+  const calls: { path: string; page: { size: number; cursor: string } }[] = [];
+  const h = await harness(
+    ({ url, params }) => {
+      const page = JSON.parse(String(params.page)) as { size: number; cursor: string };
+      calls.push({ path: url.pathname, page });
+      if (page.cursor === "") {
+        return {
+          code: 200,
+          data: {
+            songLists: [
+              {
+                playing: true,
+                rcmdUid: "11",
+                nickname: "房主",
+                songInfo: { resourceId: "100", bizId: "b-play" },
+              },
+              {
+                rcmdUid: "11",
+                nickname: "房主",
+                songInfo: { resourceId: "101", bizId: "b-1" },
+              },
+              {
+                rcmdUid: "12",
+                nickname: "听众A",
+                songInfo: { resourceId: "101", bizId: "b-2" },
+              },
+            ],
+            page: { more: true, cursor: "c-2" },
+          },
+        };
+      }
+      return {
+        code: 200,
+        data: {
+          songLists: [
+            // Overlapping bizId from previous page is ignored.
+            {
+              rcmdUid: "12",
+              nickname: "听众A",
+              songInfo: { resourceId: "101", bizId: "b-2" },
+            },
+            {
+              selfRcmd: true,
+              nickname: "我自己",
+              songInfo: { resourceId: "105", bizId: "b-5" },
+            },
+            {
+              songInfo: { resourceId: "106", bizId: "b-6" },
+            },
+          ],
+          page: { more: true, cursor: "c-2" }, // repeated cursor stops pagination
+        },
+      };
+    },
+    { signedIn: true },
+  );
+
+  const list = await h.plugin.cloudy.multiTogether.waitList({ room: "r-1" });
+  assert.equal(calls.length, 2);
+  assert.equal(calls[0].path, "/eapi/listen/together/multi/match/wait/song/list");
+  assert.deepEqual(calls[0].page, { size: 50, cursor: "" });
+  assert.deepEqual(calls[1].page, { size: 50, cursor: "c-2" });
+  assert.deepEqual(list, [
+    { song: "101", bizId: "b-1", rcmdUid: "11", rcmdName: "房主" },
+    { song: "101", bizId: "b-2", rcmdUid: "12", rcmdName: "听众A" },
+    { song: "105", bizId: "b-5", rcmdUid: "7", rcmdName: "我自己" },
+    { song: "106", bizId: "b-6", system: true },
+  ]);
+});
+
+test("multi waitList rejects invalid responses and invalid rooms", async () => {
+  const h = await harness(() => ({ code: 200, data: {} }), { signedIn: true });
+  await assert.rejects(
+    () => h.plugin.cloudy.multiTogether.waitList({ room: "r-1" }),
+    (err: { code?: string }) => err.code === "unavailable",
+  );
+  await assert.rejects(
+    () => h.plugin.cloudy.multiTogether.waitList({ room: "bad/room" }),
+    (err: { code?: string }) => err.code === "unavailable",
+  );
+});
