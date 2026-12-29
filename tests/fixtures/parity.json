@@ -2762,7 +2762,9 @@
     },
     "answer": {
       "id": "7",
-      "name": "N"
+      "name": "N",
+      "canListFollows": true,
+      "canListFollowers": true
     },
     "me": "7",
     "responses": [

@@ -13,7 +13,7 @@ import type {
   ServiceAlbum,
   ServicePlaylist,
 } from "./service-types.js";
-import type { ByID } from "./types.js";
+import { connections, profileUser } from "./connections.js";
 export { scrobble } from "./ncbl.js";
 type User = { user: string };
 type Event = {
@@ -73,11 +73,8 @@ function event(e: Event) {
 }
 type Row = { data: ServiceSong; playTime: number; multiTerminalInfo?: { os: string } };
 export const social = {
-  async user({ id: key }: ByID) {
-    return userInfo(
-      (await web<{ profile: ServiceUser }>("/api/v1/user/detail/" + id(key))).profile,
-    );
-  },
+  user: profileUser,
+  connections,
   async events({ user, limit, before }: User & { limit: number; before: number }) {
     const r = await web<{ events: Event[]; lasttime: number; more: boolean }>(
       "/api/event/get/" + id(user),
