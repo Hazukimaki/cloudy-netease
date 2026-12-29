@@ -181,13 +181,61 @@ export async function eapi<T = object>(
   return check(result, path, allowed);
 }
 
+const CHAR_SPACE = 32;
+const CHAR_QUOTE = 34;
+const CHAR_COMMA = 44;
+const CHAR_BACKSLASH = 92;
+const CHAR_LBRACE = 123;
+
+function hasOddPrecedingBackslashes(src: string, index: number): boolean {
+  let count = 0;
+  for (let i = index - 1; i >= 0 && src.charCodeAt(i) === CHAR_BACKSLASH; i--) count++;
+  return (count & 1) === 1;
+}
+
+function isObjectFieldKeyBeforeColon(src: string, colonOffset: number): boolean {
+  let closeQuote = colonOffset - 1;
+  while (closeQuote >= 0 && src.charCodeAt(closeQuote) <= CHAR_SPACE) closeQuote--;
+  if (closeQuote < 1 || src.charCodeAt(closeQuote) !== CHAR_QUOTE) return false;
+  if (hasOddPrecedingBackslashes(src, closeQuote)) return false;
+
+  let openQuote = closeQuote - 1;
+  while (openQuote >= 0) {
+    const c = src.charCodeAt(openQuote);
+    if (c === CHAR_QUOTE) break;
+    const isWordOrEscape =
+      (c >= 48 && c <= 57) ||
+      (c >= 65 && c <= 90) ||
+      (c >= 97 && c <= 122) ||
+      c === 95 ||
+      c === CHAR_BACKSLASH;
+    if (!isWordOrEscape) return false;
+    openQuote--;
+  }
+  if (openQuote < 0 || openQuote === closeQuote - 1) return false;
+  if (hasOddPrecedingBackslashes(src, openQuote)) return false;
+
+  let beforeKey = openQuote - 1;
+  while (beforeKey >= 0 && src.charCodeAt(beforeKey) <= CHAR_SPACE) beforeKey--;
+  if (beforeKey < 0) return false;
+  const delim = src.charCodeAt(beforeKey);
+  return delim === CHAR_LBRACE || delim === CHAR_COMMA;
+}
+
 // These two replies carry IDs in object fields. The models convert safe IDs
 // to strings themselves. Quote only long integers before JSON.parse can round
-// them. Match a whole field name to leave numbers inside strings alone.
+// them. Prefer the host's native byte-level scanner when available, falling
+// back to a targeted JS pass in older hosts and Node tests.
 function parseSongData(text: string): unknown {
-  return JSON.parse(
-    text.replace(/("(?:\w|\\u[\da-fA-F]{4})+"\s*:\s*)(-?\d{16,})(\s*[,}])/g, '$1"$2"$3'),
+  if (typeof host.parseJSON === "function") return host.parseJSON(text);
+  const quoted = text.replace(
+    /(:\s*)(-?\d{16,})(\s*[,}])/g,
+    (full, pre: string, num: string, post: string, offset: number, src: string) => {
+      if (!isObjectFieldKeyBeforeColon(src, offset)) return full;
+      return pre + '"' + num + '"' + post;
+    },
   );
+  return JSON.parse(quoted);
 }
 
 // Tokenize strings as a unit so digits inside escaped lyrics or embedded JSON are untouched.
