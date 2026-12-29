@@ -330,6 +330,7 @@ mean:
 |                 | `liked`                       | `episodes`                                                                                                                       | `{ [id]: boolean }`                                                        |
 |                 | `episodes`                    | `show`, `limit`, `offset`                                                                                                        | `Page`                                                                     |
 | `social`        | `user`                        | `id`                                                                                                                             | `User`                                                                     |
+|                 | `connections` (optional)      | `user`, `kind`, `limit`, `cursor`                                                                                                | `{users: User[], cursor: string, private?: boolean}`                       |
 |                 | `events`                      | `user`, `limit`, `before`                                                                                                        | `EventPage`                                                                |
 |                 | `ranking`                     | `user`                                                                                                                           | `Ranked[]`                                                                 |
 |                 | `listenTotal`                 | `user`                                                                                                                           | `ListenTotal`                                                              |
@@ -413,6 +414,14 @@ for read-only rooms. Send the trimmed plain text (1–100 Unicode code points)
 once to the given chat in the given room. Reject a mismatch between `viewer`
 and the signed-in account. Return `null` on acceptance and throw on refusal.
 Only `msgHistory` supplies the messages and activities shown to listeners.
+
+In `social.user`, set `canListFollows` and `canListFollowers` independently
+to enable each count for the current viewer. Omit both for counts alone.
+`social.connections` takes `kind` equal to `following` or `followers` and an
+opaque string cursor. An empty cursor starts a list and ends it in the reply.
+If access is denied, return `private: true` with no users, even midway through
+a list. On the listener's own lists, mark each person who follows them and
+whom they follow with `mutual: true`.
 
 Set `system: true` on a `User` representing a service account, especially
 in `messages.conversations`. Cloudy skips these users when suggesting

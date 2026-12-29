@@ -267,6 +267,7 @@ Cloudy 调用 `cloudy.<组>.<函数>`，同样传一个对象。下面是版本 
 |                 | `liked`                       | `episodes`                                                                                                                   | `{ [id]: boolean }`                                   |
 |                 | `episodes`                    | `show`、`limit`、`offset`                                                                                                    | `Page`                                                |
 | `social`        | `user`                        | `id`                                                                                                                         | `User`                                                |
+|                 | `connections`（可选）         | `user`、`kind`、`limit`、`cursor`                                                                                            | `{users: User[], cursor: string, private?: boolean}`  |
 |                 | `events`                      | `user`、`limit`、`before`                                                                                                    | `EventPage`                                           |
 |                 | `ranking`                     | `user`                                                                                                                       | `Ranked[]`                                            |
 |                 | `listenTotal`                 | `user`                                                                                                                       | `ListenTotal`                                         |
@@ -314,6 +315,7 @@ Cloudy 调用 `cloudy.<组>.<函数>`，同样传一个对象。下面是版本 
 
 补充说明：
 
+- `social.user` 用 `canListFollows` 和 `canListFollowers` 分别说明当前听众能否打开关注和粉丝列表。省略时只显示人数。`social.connections` 的 `kind` 为 `following` 或 `followers`，`cursor` 是由音源解释的字符串。请求时空串代表第一页，返回时空串代表末页。任何一页无权查看时都应返回 `private: true` 和空列表。仅在听众自己的列表里给互相关注的人标上 `mutual: true`。
 - 代表服务号的 `User` 要设 `system: true`，尤其是在 `messages.conversations` 里。Cloudy 推荐「一起听」邀请对象时会跳过它们。不写就是 false。
 - `radio.fm` 的 `mode` 可以是 `DEFAULT`（平常的推荐）、`FAMILIAR` 或 `EXPLORE`；空字符串也是平常的推荐。
 - `messages.send` 的 `message.kind` 是 `text` 或 `sticker`。文字消息带 `text`。历史记录里用 `echoText` 返回原始纯文本，用来和本地刚发出的消息对上；卡片、表情和兜底文字不要带它。表情条目可以设 `classic`，表示方形的经典表情。表情消息带 `sticker`，包括来源 ID 和分组。收到的表情消息带 `sticker`，兜底的 `text` 用 `"[表情]"`。收到的消息还可以带歌曲、专辑或歌单卡片。历史记录的游标为 0 表示从最新的消息开始。用 `authoritative` 和 `exhausted` 区分「这一段已经完整」和「还有下一页」。

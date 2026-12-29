@@ -19,10 +19,11 @@ test("fixture inventory matches every callable in the built module", async () =>
   const calls = Object.keys(plugin).filter((k) => k !== "cloudy");
   for (const [group, methods] of Object.entries(plugin.cloudy))
     for (const name of Object.keys(methods)) calls.push("cloudy." + group + "." + name);
-  // Upload and multiTogether are exercised in p7.test.ts and multi_together.test.ts.
+  // These calls have dedicated tests outside the parity fixtures.
   const extraCalls = [
     "cloudy.cloud.upload",
     "cloudy.library.playlistHead",
+    "cloudy.social.connections",
     "cloudy.multiTogether.create",
     "cloudy.multiTogether.friends",
     "cloudy.multiTogether.heartbeat",
