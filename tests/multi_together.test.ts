@@ -201,6 +201,65 @@ test("room votes keep separate requests of the same song distinct", async () => 
   assert.deepEqual(votes, ["b-first", "b-second"]);
 });
 
+test("a listener's skip vote names the playing request and leaves the decision to the room", async () => {
+  const op = { type: "SWITCH", vote: true, song: "300", bizId: "9007199254740993123" };
+  let answer: Record<string, unknown> = { failedCode: 0 };
+  const calls: Record<string, unknown>[] = [];
+  const h = await harness(
+    ({ url, params }) => {
+      if (url.hostname === "ac.dun.163yun.com") return new Response('null([200,"x","token"]);');
+      assert.equal(url.pathname, "/eapi/listen/together/multi/match/song/operate");
+      calls.push(params);
+      return { code: 200, data: answer };
+    },
+    { signedIn: true },
+  );
+  const vote = () => h.plugin.cloudy.multiTogether.operate({ room: "r-1", op });
+  const accepted = await vote();
+  assert.equal(accepted.ok, true);
+  assert.equal(accepted.playback, undefined);
+  assert.equal(calls[0].operate, 4);
+  assert.equal(calls[0].songId, 300);
+  assert.equal(calls[0].bizId, op.bizId);
+  assert.equal(calls[0].roomId, "r-1");
+  assert.equal(calls[0].vote, undefined);
+  assert.equal(calls[0].checkToken, "token");
+
+  // A direct switch without a playback change still needs its usual evidence.
+  const direct = await h.plugin.cloudy.multiTogether.operate({
+    room: "r-1",
+    op: { type: "SWITCH", song: op.song, bizId: op.bizId },
+  });
+  assert.equal(direct.ok, false);
+
+  answer = { failedCode: 10005, failedMsg: "还需其他人同意", operateSongBizId: op.bizId };
+  const waiting = await vote();
+  assert.equal(waiting.ok, false);
+  assert.equal(waiting.message, "还需其他人同意");
+  answer = { failedCode: 0, success: false };
+  assert.equal((await vote()).ok, false);
+  answer = {};
+  assert.equal((await vote()).ok, false);
+  answer = { failedCode: 0, roomSongInfo: { playSong: { songId: 300, songBizId: "next" } } };
+  assert.deepEqual((await vote()).playback?.play, { song: "300", bizId: "next" });
+});
+
+test("skip votes without an entry ID never send a song operation or fetch a token", async () => {
+  let sent = 0;
+  const h = await harness(
+    () => {
+      sent++;
+      return { code: 200 };
+    },
+    { signedIn: true },
+  );
+  for (const bizId of [undefined, " ", "0", "-1"]) {
+    const op = { type: "SWITCH", vote: true, song: "300", bizId };
+    await assert.rejects(h.plugin.cloudy.multiTogether.operate({ room: "r-1", op }));
+  }
+  assert.equal(sent, 0);
+});
+
 test("multi remove sends operate 7 and needs the song's biz id", async () => {
   const calls: { path: string; params: Record<string, unknown> }[] = [];
   const h = await harness(

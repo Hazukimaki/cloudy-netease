@@ -1011,17 +1011,23 @@ export const multiTogether = {
       };
     });
   },
-  operate(args: { room: string; op?: { type?: string; song?: string; bizId?: string } }) {
+  operate(args: {
+    room: string;
+    op?: { type?: string; song?: string; bizId?: string; vote?: boolean };
+  }) {
     return withCall(args, async (call) => {
       const op = args.op ?? {};
       const code = op.type ? multiOps[op.type] : undefined;
       if (!code) throw fail("unavailable", "Invalid multi song operation");
       const remove = op.type === "REMOVE";
       const heart = op.type === "REDHEART";
-      // A song can occur more than once. Identify the exact request.
       const named = remove || heart;
+      // The regular room counts a listener's SWITCH on the playing request.
+      // Only the room decides whether that vote advances the queue.
+      const vote = op.type === "SWITCH" && op.vote === true;
       const bizId = songBizID(op.bizId);
-      if (named && !bizId) throw fail("unavailable", "Missing multi song request ID");
+      if ((named && !bizId) || (vote && (!bizId || bizId === "-1")))
+        throw fail("unavailable", "Missing multi song request ID");
       const songId = id(op.song);
       const checkToken = await multiCheckToken(call);
       const data = await multiCall(
@@ -1038,10 +1044,12 @@ export const multiTogether = {
       );
       const playback = toMultiPlayback(data?.roomPlaySongInfo ?? data?.roomSongInfo);
       const confirmed = songBizID(data?.operateSongBizId ?? data?.bizId);
-      // Neither needs a snapshot. Only REMOVE accepts result alone.
+      // A vote can be acknowledged without playback. Preserve a wait or
+      // refusal message even when it comes with the song's business ID.
+      const acknowledged = Boolean(confirmed || playback) || (vote && data?.failedCode === 0);
       const ok = named
         ? !multiRejected(data) && (data?.failedCode === 0 || (remove && data?.result === true))
-        : multiSucceeded(data, Boolean(confirmed || playback));
+        : multiSucceeded(data, acknowledged);
       return {
         ok,
         message: data?.failedMsg || data?.failedMessage || data?.message || "",
